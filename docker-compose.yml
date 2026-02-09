@@ -1,0 +1,241 @@
+# =============================================================================
+# Docker Compose for Nemotron Parse Fine-tuning with NeMo Automodel
+# =============================================================================
+#
+# Prerequisites:
+#   1. Get NGC API Key: https://ngc.nvidia.com/setup/api-key
+#   2. Login: docker login nvcr.io --username '$oauthtoken' --password <NGC_API_KEY>
+#
+# Usage:
+#   docker compose up train-funsd
+#   docker compose run shell
+#
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # FUNSD Fine-tuning (recommended)
+  # ---------------------------------------------------------------------------
+  train-funsd:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-train-funsd
+    runtime: nvidia
+    shm_size: '16gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_DEVICE_MAX_CONNECTIONS=1
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./funsd_checkpoints:/workspace/funsd_checkpoints
+    working_dir: /workspace
+    command: >
+      bash -c "
+        echo '🔧 Setting up container...' &&
+        
+        # Move aside the old Automodel so our editable install takes priority
+        if [ -d '/opt/Automodel' ] && [ ! -d '/opt/Automodel.bak' ]; then
+          mv /opt/Automodel /opt/Automodel.bak
+          echo '  Moved /opt/Automodel → /opt/Automodel.bak'
+        fi &&
+        
+        # Clone Automodel first, then install dependencies in correct order
+        if [ ! -d '/workspace/Automodel' ]; then
+          echo '📥 Cloning NeMo Automodel...'
+          git clone https://github.com/NVIDIA-NeMo/Automodel.git /workspace/Automodel
+        fi &&
+        
+        # Install Automodel first (this will install its dependencies)
+        python -m pip install -q -e /workspace/Automodel &&
+        echo '  Installed Automodel (editable)' &&
+        
+        # Then upgrade/install additional dependencies
+        python -m pip install -q --upgrade 'mistral_common>=1.5.0' albumentations &&
+        echo '  Installed mistral_common + albumentations' &&
+        
+        cd /workspace/Automodel &&
+        echo '🚀 Starting FUNSD fine-tuning...' &&
+        python examples/vlm_finetune/finetune.py --config /workspace/nemotron-parse/config/nemotron_parse_v1_1_funsd.yaml
+      "
+
+  # ---------------------------------------------------------------------------
+  # Multi-GPU FUNSD Fine-tuning
+  # ---------------------------------------------------------------------------
+  train-funsd-multigpu:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-train-funsd-multigpu
+    runtime: nvidia
+    shm_size: '32gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_DEVICE_MAX_CONNECTIONS=1
+      - NCCL_DEBUG=INFO
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./funsd_checkpoints:/workspace/funsd_checkpoints
+    working_dir: /workspace
+    command: >
+      bash -c "
+        echo '🔧 Setting up container...' &&
+        
+        if [ -d '/opt/Automodel' ] && [ ! -d '/opt/Automodel.bak' ]; then
+          mv /opt/Automodel /opt/Automodel.bak
+        fi &&
+        
+        if [ ! -d '/workspace/Automodel' ]; then
+          git clone https://github.com/NVIDIA-NeMo/Automodel.git /workspace/Automodel
+        fi &&
+        python -m pip install -q -e /workspace/Automodel &&
+        python -m pip install -q --upgrade 'mistral_common>=1.5.0' albumentations &&
+        
+        cd /workspace/Automodel &&
+        echo '🚀 Starting multi-GPU FUNSD fine-tuning...' &&
+        torchrun --nproc_per_node=auto examples/vlm_finetune/finetune.py --config /workspace/nemotron-parse/config/nemotron_parse_v1_1_funsd.yaml
+      "
+
+  # ---------------------------------------------------------------------------
+  # CORD-v2 Fine-tuning (original dataset)
+  # ---------------------------------------------------------------------------
+  train:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-train
+    runtime: nvidia
+    shm_size: '16gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_DEVICE_MAX_CONNECTIONS=1
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./vlm_checkpoints:/workspace/vlm_checkpoints
+    working_dir: /workspace
+    command: >
+      bash -c "
+        echo '🔧 Setting up container...' &&
+        
+        if [ -d '/opt/Automodel' ] && [ ! -d '/opt/Automodel.bak' ]; then
+          mv /opt/Automodel /opt/Automodel.bak
+        fi &&
+        
+        if [ ! -d '/workspace/Automodel' ]; then
+          git clone https://github.com/NVIDIA-NeMo/Automodel.git /workspace/Automodel
+        fi &&
+        python -m pip install -q -e /workspace/Automodel &&
+        python -m pip install -q --upgrade 'mistral_common>=1.5.0' albumentations &&
+        
+        cd /workspace/Automodel &&
+        echo '🚀 Starting CORD-v2 training...' &&
+        python examples/vlm_finetune/finetune.py --config /workspace/nemotron-parse/config/nemotron_parse_v1_1_cord_v2.yaml
+      "
+
+  # ---------------------------------------------------------------------------
+  # Multi-GPU CORD-v2 Fine-tuning
+  # ---------------------------------------------------------------------------
+  train-multigpu:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-train-multigpu
+    runtime: nvidia
+    shm_size: '32gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_DEVICE_MAX_CONNECTIONS=1
+      - NCCL_DEBUG=INFO
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./vlm_checkpoints:/workspace/vlm_checkpoints
+    working_dir: /workspace
+    command: >
+      bash -c "
+        if [ -d '/opt/Automodel' ] && [ ! -d '/opt/Automodel.bak' ]; then
+          mv /opt/Automodel /opt/Automodel.bak
+        fi &&
+        
+        if [ ! -d '/workspace/Automodel' ]; then
+          git clone https://github.com/NVIDIA-NeMo/Automodel.git /workspace/Automodel
+        fi &&
+        python -m pip install -q -e /workspace/Automodel &&
+        python -m pip install -q --upgrade 'mistral_common>=1.5.0' albumentations &&
+        
+        cd /workspace/Automodel &&
+        torchrun --nproc_per_node=auto examples/vlm_finetune/finetune.py --config /workspace/nemotron-parse/config/nemotron_parse_v1_1_cord_v2.yaml
+      "
+
+  # ---------------------------------------------------------------------------
+  # Inference
+  # ---------------------------------------------------------------------------
+  inference:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-inference
+    runtime: nvidia
+    shm_size: '8gb'
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./data:/data
+    working_dir: /workspace/nemotron-parse
+    entrypoint: ["python", "inference.py"]
+
+  # ---------------------------------------------------------------------------
+  # Interactive Shell
+  # ---------------------------------------------------------------------------
+  shell:
+    image: nvcr.io/nvidia/nemo-automodel:25.11.00
+    container_name: nemotron-parse-shell
+    runtime: nvidia
+    shm_size: '16gb'
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - .:/workspace/nemotron-parse
+      - ~/.cache/huggingface:/root/.cache/huggingface
+      - ./funsd_checkpoints:/workspace/funsd_checkpoints
+      - ./vlm_checkpoints:/workspace/vlm_checkpoints
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    entrypoint: >
+      bash -c "
+        echo '🔧 Setting up container...'
+        
+        if [ -d '/opt/Automodel' ] && [ ! -d '/opt/Automodel.bak' ]; then
+          mv /opt/Automodel /opt/Automodel.bak
+          echo '  Moved /opt/Automodel → /opt/Automodel.bak'
+        fi
+        
+        if [ ! -d '/workspace/Automodel' ]; then
+          echo '📥 Cloning NeMo Automodel...'
+          git clone https://github.com/NVIDIA-NeMo/Automodel.git /workspace/Automodel
+        fi
+        python -m pip install -q -e /workspace/Automodel
+        echo '  Installed Automodel (editable)'
+        python -m pip install -q --upgrade 'mistral_common>=1.5.0' albumentations
+        echo '  Installed mistral_common + albumentations'
+        
+        echo ''
+        echo '============================================================'
+        echo '  Shell ready! Run training with:'
+        echo '  cd /workspace/Automodel'
+        echo '  python examples/vlm_finetune/finetune.py --config /workspace/nemotron-parse/config/nemotron_parse_v1_1_funsd.yaml'
+        echo '============================================================'
+        echo ''
+        exec /bin/bash
+      "

@@ -1,0 +1,140 @@
+# =============================================================================
+# FUNSD Fine-tuning Config for Nemotron Parse v1.1
+# =============================================================================
+# Dataset: FUNSD (Form Understanding in Noisy Scanned Documents)
+# - 149 training + 50 test scanned forms
+# - Entities: header, question, answer
+#
+# Based on: https://github.com/NVIDIA-NeMo/Automodel
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Training Schedule
+# -----------------------------------------------------------------------------
+step_scheduler:
+  global_batch_size: 4
+  local_batch_size: 2
+  ckpt_every_steps: 100
+  val_every_steps: 50
+  max_steps: 200
+
+# -----------------------------------------------------------------------------
+# Distributed Environment
+# -----------------------------------------------------------------------------
+dist_env:
+  backend: nccl
+  timeout_minutes: 10
+
+# -----------------------------------------------------------------------------
+# Random Number Generator
+# -----------------------------------------------------------------------------
+rng:
+  _target_: nemo_automodel.components.training.rng.StatefulRNG
+  seed: 42
+  ranked: true
+
+# -----------------------------------------------------------------------------
+# Model Configuration
+# -----------------------------------------------------------------------------
+model:
+  _target_: nemo_automodel.NeMoAutoModelForImageTextToText.from_pretrained
+  pretrained_model_name_or_path: nvidia/NVIDIA-Nemotron-Parse-v1.1
+  torch_dtype: torch.bfloat16
+  use_liger_kernel: false
+  attn_implementation: eager
+  trust_remote_code: True
+
+# -----------------------------------------------------------------------------
+# Processor (Tokenizer + Image Processor)
+# -----------------------------------------------------------------------------
+processor:
+  _target_: transformers.AutoProcessor.from_pretrained
+  pretrained_model_name_or_path: nvidia/NVIDIA-Nemotron-Parse-v1.1
+  trust_remote_code: True
+
+# -----------------------------------------------------------------------------
+# Checkpointing
+# -----------------------------------------------------------------------------
+checkpoint:
+  enabled: true
+  checkpoint_dir: /workspace/funsd_checkpoints/
+  model_save_format: safetensors
+  save_consolidated: true
+
+# -----------------------------------------------------------------------------
+# Distributed Training (FSDP2)
+# -----------------------------------------------------------------------------
+distributed:
+  _target_: nemo_automodel.components.distributed.fsdp2.FSDP2Manager
+  dp_size: none
+  tp_size: 1
+  cp_size: 1
+  sequence_parallel: false
+
+# -----------------------------------------------------------------------------
+# Loss Function (Nemotron Parse Specific)
+# -----------------------------------------------------------------------------
+loss_fn:
+  _target_: nemo_automodel.components.models.nemotron_parse.nemotron_parse_loss.NemotronParseLoss
+  coordinate_weight: 10.0
+  class_token_start_idx: 50000
+  num_heads: 1
+  ignore_index: -100
+  fp32_upcast: true
+
+# -----------------------------------------------------------------------------
+# Training Dataset (FUNSD)
+# -----------------------------------------------------------------------------
+dataset:
+  _target_: "/workspace/nemotron-parse/funsd_dataset.py:make_funsd_dataset"
+  path_or_dataset: nielsr/funsd
+  split: train
+
+# -----------------------------------------------------------------------------
+# Training DataLoader
+# -----------------------------------------------------------------------------
+dataloader:
+  _target_: torchdata.stateful_dataloader.StatefulDataLoader
+  num_workers: 0
+  pin_memory: true
+  collate_fn:
+    _target_: nemo_automodel.components.datasets.vlm.collate_fns.nemotron_parse_collate_fn
+
+# -----------------------------------------------------------------------------
+# Validation Dataset (FUNSD)
+# -----------------------------------------------------------------------------
+validation_dataset:
+  _target_: "/workspace/nemotron-parse/funsd_dataset.py:make_funsd_dataset"
+  path_or_dataset: nielsr/funsd
+  split: test
+
+# -----------------------------------------------------------------------------
+# Validation DataLoader
+# -----------------------------------------------------------------------------
+validation_dataloader:
+  _target_: torchdata.stateful_dataloader.StatefulDataLoader
+
+# -----------------------------------------------------------------------------
+# Optimizer
+# -----------------------------------------------------------------------------
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 2e-5
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+
+# -----------------------------------------------------------------------------
+# Layer Freezing Configuration
+# -----------------------------------------------------------------------------
+freeze_config:
+  freeze_embeddings: true
+  freeze_vision_tower: true
+  freeze_language_model: false
+
+# -----------------------------------------------------------------------------
+# Weights & Biases Logging (Optional)
+# -----------------------------------------------------------------------------
+# wandb:
+#   project: nemotron-parse-funsd
+#   entity: your_entity_name
+#   name: funsd_finetune_experiment

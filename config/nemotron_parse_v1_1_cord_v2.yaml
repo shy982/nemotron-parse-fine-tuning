@@ -1,0 +1,152 @@
+# =============================================================================
+# Nemotron Parse v1.1 Fine-tuning Configuration
+# Based on: https://github.com/NVIDIA-NeMo/Automodel/blob/main/examples/vlm_finetune/nemotron/nemotron_parse_v1_1.yaml
+# =============================================================================
+# Copyright (c) 2025, NVIDIA CORPORATION.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Training Schedule
+# -----------------------------------------------------------------------------
+step_scheduler:
+  global_batch_size: 16
+  local_batch_size: 2
+  ckpt_every_steps: 100
+  val_every_steps: 100  # will run every x number of gradient steps
+  max_steps: 1000
+
+# -----------------------------------------------------------------------------
+# Distributed Environment
+# -----------------------------------------------------------------------------
+dist_env:
+  backend: nccl
+  timeout_minutes: 10
+
+# -----------------------------------------------------------------------------
+# Random Number Generator
+# -----------------------------------------------------------------------------
+rng:
+  _target_: nemo_automodel.components.training.rng.StatefulRNG
+  seed: 42
+  ranked: true
+
+# -----------------------------------------------------------------------------
+# Model Configuration
+# -----------------------------------------------------------------------------
+model:
+  _target_: nemo_automodel.NeMoAutoModelForImageTextToText.from_pretrained
+  pretrained_model_name_or_path: nvidia/NVIDIA-Nemotron-Parse-v1.1
+  torch_dtype: torch.bfloat16
+  use_liger_kernel: false
+  attn_implementation: eager
+  trust_remote_code: True
+
+# -----------------------------------------------------------------------------
+# Processor (Tokenizer + Image Processor)
+# -----------------------------------------------------------------------------
+processor:
+  _target_: transformers.AutoProcessor.from_pretrained
+  pretrained_model_name_or_path: nvidia/NVIDIA-Nemotron-Parse-v1.1
+  trust_remote_code: True
+
+# -----------------------------------------------------------------------------
+# Checkpointing
+# -----------------------------------------------------------------------------
+checkpoint:
+  enabled: true
+  checkpoint_dir: vlm_checkpoints/
+  model_save_format: safetensors
+  save_consolidated: true
+
+# -----------------------------------------------------------------------------
+# Distributed Training (FSDP2)
+# -----------------------------------------------------------------------------
+distributed:
+  _target_: nemo_automodel.components.distributed.fsdp2.FSDP2Manager
+  dp_size: none  # Auto-detect based on world size
+  tp_size: 1
+  cp_size: 1
+  sequence_parallel: false
+
+# -----------------------------------------------------------------------------
+# Loss Function (Nemotron Parse Specific)
+# -----------------------------------------------------------------------------
+loss_fn:
+  _target_: nemo_automodel.components.models.nemotron_parse.nemotron_parse_loss.NemotronParseLoss
+  coordinate_weight: 10.0  # Weight multiplier for coordinate tokens
+  class_token_start_idx: 50000  # Threshold for coordinate tokens
+  num_heads: 1
+  ignore_index: -100
+  fp32_upcast: true
+
+# -----------------------------------------------------------------------------
+# Training Dataset
+# -----------------------------------------------------------------------------
+# Default: CORD-v2 dataset (receipt parsing)
+# Override with your custom dataset
+dataset:
+  _target_: nemo_automodel.components.datasets.vlm.datasets.make_cord_v2_dataset
+  path_or_dataset: naver-clova-ix/cord-v2
+  split: train
+
+# -----------------------------------------------------------------------------
+# Training DataLoader
+# -----------------------------------------------------------------------------
+dataloader:
+  _target_: torchdata.stateful_dataloader.StatefulDataLoader
+  num_workers: 0
+  pin_memory: true
+  collate_fn:
+    _target_: nemo_automodel.components.datasets.vlm.collate_fns.nemotron_parse_collate_fn
+
+# -----------------------------------------------------------------------------
+# Validation Dataset
+# -----------------------------------------------------------------------------
+validation_dataset:
+  _target_: nemo_automodel.components.datasets.vlm.datasets.make_cord_v2_dataset
+  path_or_dataset: naver-clova-ix/cord-v2
+  split: validation
+
+# -----------------------------------------------------------------------------
+# Validation DataLoader
+# -----------------------------------------------------------------------------
+validation_dataloader:
+  _target_: torchdata.stateful_dataloader.StatefulDataLoader
+
+# -----------------------------------------------------------------------------
+# Optimizer
+# -----------------------------------------------------------------------------
+optimizer:
+  _target_: torch.optim.AdamW
+  lr: 1e-5
+  weight_decay: 0.01
+  betas: [0.9, 0.95]
+
+# -----------------------------------------------------------------------------
+# Layer Freezing Configuration
+# -----------------------------------------------------------------------------
+freeze_config:
+  freeze_embeddings: true
+  freeze_vision_tower: true
+  freeze_language_model: false
+# -----------------------------------------------------------------------------
+# Weights & Biases Logging (Optional)
+# Uncomment and configure to enable
+# -----------------------------------------------------------------------------
+# wandb:
+#   project: nemotron-parse-finetune
+#   entity: your_entity_name
+#   name: nemotron_parse_v1_1_experiment
+
